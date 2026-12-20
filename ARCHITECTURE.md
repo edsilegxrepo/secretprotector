@@ -32,7 +32,7 @@ secretprotector
 │       ├── libsecsecrets_test.go # Unit tests
 │       ├── owner_unix.go         # Unix UID ownership check
 │       ├── owner_unix_test.go    # Unix UID ownership tests
-│       └── owner_windows.go      # Windows UID ownership stub
+│       └── owner_windows.go      # Windows handle-based Owner SID & NTFS DACL verification
 ├── ARCHITECTURE.md           # Technical design
 ├── CHANGELOG.md              # Project changelog
 ├── DESIGN.md                 # Specification
@@ -54,7 +54,7 @@ The system implements a hierarchical precedence model for Master Key resolution:
 
 ### 2.4 Platform Security Boundaries
 - **Linux/Unix:** Opens the key file once (`os.Open` + `f.Stat()`) to mitigate TOCTOU races, enforces regular-file type (`IsRegular()`), rejects special mode bits (`setuid`/`setgid`/`sticky`), verifies effective-UID ownership (`syscall.Stat_t.Uid == os.Geteuid()`), and enforces `0400` or `0600` permissions.
-- **Windows:** Canonicalizes relative and symlinked/junction paths via `filepath.EvalSymlinks` before checking exact path-segment boundaries (`Public`, `Temp`, `tmp`) and temp directory prefixes.
+- **Windows:** Canonicalizes relative and symlinked/junction paths via `filepath.EvalSymlinks` **and** handle-based `GetFinalPathNameByHandleW` before checking exact path-segment boundaries (`Public`, `Temp`, `tmp`) and temp directory prefixes, **and** verifies handle-based Owner SID plus a strict NTFS DACL allowlist (current user, `SYSTEM`, `Administrators`; rejects `NULL` DACLs and `DELETE`/read/write/ACL rights for any other principal).
 
 ### 2.5 Resource Management & Performance
 - **Sync Pool Optimization:** The library utilizes `sync.Pool` for managing sensitive byte slices during hex key generation (`GenerateKey`). This reduces garbage collection (GC) overhead and ensures that buffers are securely zeroed via `ZeroBuffer` (`clear` + `runtime.KeepAlive`) before being returned to the pool. `GenerateKeyBytes()` returns 32 raw CSPRNG bytes for caller-managed zeroing, and `GenerateRawKey()` uses a scrubbed stack-local 24-byte buffer to emit a 32-char printable Base64URL key.
@@ -227,7 +227,7 @@ graph LR
 
 ### 7.1 Security Layers & Access Controls
 1. **TOCTOU-Safe Single-Open Validation & RBAC (Unix/Linux):** Key files are opened once (`os.Open`) and validated on the handle via `f.Stat()` for regular-file type (`IsRegular()`), `<= 4096` bytes, no special mode bits (`setuid`/`setgid`/`sticky`), matching effective UID (`checkFileOwner`), and `0400` or `0600` permissions.
-2. **Windows Security Boundary & Symlink Canonicalization:** Resolves symlinks/junctions via `filepath.EvalSymlinks` and rejects exact shared or volatile path segments (`Public`, `Temp`, `tmp`).
+2. **Windows Security Boundary, Handle Final Path, Owner SID & Strict NTFS DACL:** Resolves symlinks/junctions via `filepath.EvalSymlinks` and handle-based `GetFinalPathNameByHandleW` to reject shared or volatile path segments (`Public`, `Temp`, `tmp`), **then** inspects the opened handle via `windows.GetSecurityInfo` (`golang.org/x/sys/windows`) to enforce Owner SID and a strict NTFS DACL allowlist (current user, `SYSTEM`, `Administrators`). Intentional edge cases: `ACCESS_ALLOWED_CALLBACK_ACE_TYPE` conditional ACEs are skipped, empty DACLs (0 ACEs) are permitted (they explicitly deny all access), and `internal/testutil` ACL helpers are compiler-isolated to test builds only.
 3. **Process Exposure Prevention:** Warns on `stderr` if sensitive secrets or keys are passed as CLI flags (which appear in process listings via `ps aux`). Prompts users to prefer environment variables (`-key-env`), key files (`-key-file`), or stdin (`-`).
 4. **Optional Context Binding (AAD) & Version Isolation:** Supports `*WithAAD` functions to bind ciphertext to contextual metadata and returns `ErrUnsupportedVersion` on unknown `v<N>:<alg>:` headers.
 5. **Structured Exit Diagnostics:** Returns distinct status codes (`0`, `2`, `3`, `4`, `5`) to allow SecOps monitoring without leaking error details.
@@ -245,7 +245,7 @@ graph TD
 
     subgraph AccessControlLayer["Access Control & Path Validator (RBAC / OS Permissions)"]
         UnixChecker["Unix Permission Check (0400/0600 Owner Only)"]
-        WinChecker["Windows Location Filter (Block Public/Temp)"]
+        WinChecker["Windows Location + Owner SID + NTFS DACL"]
     end
 
     subgraph CryptoCore["Cryptographic Isolation Layer"]

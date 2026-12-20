@@ -28,3 +28,13 @@ func checkFileOwner(info os.FileInfo, geteuid func() int) error {
 	}
 	return nil
 }
+
+// checkWindowsFinalPath is a no-op on Unix because POSIX mode bits and owner UID are enforced directly.
+func checkWindowsFinalPath(_ fileHandle, _ string, _ []string) error {
+	return nil
+}
+
+// checkWindowsKeyACL is a no-op on Unix because POSIX mode bits and owner UID are enforced directly.
+func checkWindowsKeyACL(_ fileHandle, _ string) error {
+	return nil
+}

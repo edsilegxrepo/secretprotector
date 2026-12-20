@@ -39,6 +39,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/edsilegxrepo/secretprotector/internal/testutil"
 )
 
 // mockFileInfo implements os.FileInfo for platform permission, size, and ownership unit tests.
@@ -98,6 +100,7 @@ func makeTempDirInWD(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("failed to create temp dir in wd: %v", err)
 	}
+	testutil.RestrictDirOwnerOnly(t, dir)
 	t.Cleanup(func() {
 		_ = os.RemoveAll(dir)
 	})

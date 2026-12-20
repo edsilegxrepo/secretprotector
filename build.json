@@ -1,23 +1,23 @@
 {
   "name": "secretprotector",
-  "version": "0.0.6",
-  "release": "1",
+  "version": "0.1.0",
+  "release": "10",
   "channel": "xg",
   "entrypoint": "./cmd/secretprotector",
   "version_pkg": "main.version",
   "build_pkg": "",
   "summary": "Secret and credential obfuscation encryption utility",
   "description": "Encryption and obfuscation tool for passwords and sensitive configuration strings in enterprise systems.",
-  "maintainer": "Mis Center <support@criticalsys.net>",
+  "maintainer": "MIS Center <support@criticalsys.net>",
   "license": "MIT",
-  "url": "https://criticalsys.net",
+  "url": "https://github.com/edsilegxrepo/secretprotector",
   "group": "Applications/System",
   "section": "utils",
   "priority": "optional",
   "install_path": "/usr/bin",
   "cgo": false,
   "history": [
-    "* Thu Nov 12 2026 Mis Center <support@criticalsys.net> - <version>-<release>",
+    "* Sat Dec 19 2026 MIS Center <support@criticalsys.net> - <version>-<release>",
     "- Packaged to new code release"
   ]
 }

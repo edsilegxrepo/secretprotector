@@ -414,6 +414,14 @@ func (d sysDeps) readProtectedKeyFile(ctx context.Context, path string) ([]byte,
 		if err := d.validateWindowsKeyPath(path, cleanPath); err != nil {
 			return nil, err
 		}
+		// Re-verify the opened kernel handle's normalized final path (closes symlink-swap TOCTOU).
+		if err := checkWindowsFinalPath(f, path, d.windowsTempDirs()); err != nil {
+			return nil, err
+		}
+		// Enforce owner SID and strict NTFS DACL allowlist directly on the opened handle.
+		if err := checkWindowsKeyACL(f, path); err != nil {
+			return nil, err
+		}
 	}
 
 	keyData, err := readBounded(f, maxKeyInputBytes)
@@ -448,6 +456,18 @@ func (d sysDeps) validateWindowsKeyPath(origPath, cleanPath string) error {
 		}
 	}
 
+	tempCandidates := d.windowsTempDirs()
+
+	for _, candidate := range candidates {
+		if isInsecureWindowsPath(candidate, tempCandidates) {
+			return fmt.Errorf("%w: %s", ErrInsecureLocation, origPath)
+		}
+	}
+	return nil
+}
+
+// windowsTempDirs resolves native and symlink-canonicalized temporary directory roots.
+func (d sysDeps) windowsTempDirs() []string {
 	tempCandidates := []string{}
 	if td := d.tempDir(); td != "" {
 		tempCandidates = append(tempCandidates, td)
@@ -457,13 +477,7 @@ func (d sysDeps) validateWindowsKeyPath(origPath, cleanPath string) error {
 			}
 		}
 	}
-
-	for _, candidate := range candidates {
-		if isInsecureWindowsPath(candidate, tempCandidates) {
-			return fmt.Errorf("%w: %s", ErrInsecureLocation, origPath)
-		}
-	}
-	return nil
+	return tempCandidates
 }
 
 // isInsecureWindowsPath checks normalized Windows paths against known Public/Temp roots
@@ -516,29 +530,50 @@ func normalizeWindowsPath(p string) string {
 		return ""
 	}
 	p = strings.ReplaceAll(p, "/", `\`)
-	lower := strings.ToLower(p)
-	switch {
-	case strings.HasPrefix(lower, `\\?\unc\`):
-		p = `\\` + p[len(`\\?\unc\`):]
-	case strings.HasPrefix(lower, `\\?\`):
-		p = p[len(`\\?\`):]
-	case strings.HasPrefix(lower, `\\.\`):
-		p = p[len(`\\.\`):]
-	}
 
-	isUNC := strings.HasPrefix(p, `\\`)
-	body := p
-	if isUNC {
-		body = strings.TrimLeft(p, `\`)
+	// Strip extended-length / device prefixes in a fixed-point loop after normalizing leading slashes
+	// so inputs like "\\\.\C:\Temp\key.txt" or "\\?\  \C:\Temp" converge idempotently.
+	for {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return ""
+		}
+		isUNC := strings.HasPrefix(p, `\\`)
+		body := p
+		if isUNC {
+			body = strings.TrimLeft(p, `\`)
+		}
+		for strings.Contains(body, `\\`) {
+			body = strings.ReplaceAll(body, `\\`, `\`)
+		}
+		for {
+			trimmed := strings.TrimSpace(strings.TrimRight(body, `\`))
+			if isUNC {
+				trimmed = strings.TrimLeft(trimmed, `\`)
+			}
+			if trimmed == body {
+				break
+			}
+			body = trimmed
+		}
+		if body == "" {
+			return ""
+		}
+		if isUNC {
+			body = `\\` + body
+		}
+		lower := strings.ToLower(body)
+		switch {
+		case strings.HasPrefix(lower, `\\?\unc\`):
+			p = `\\` + body[len(`\\?\unc\`):]
+		case strings.HasPrefix(lower, `\\?\`):
+			p = body[len(`\\?\`):]
+		case strings.HasPrefix(lower, `\\.\`):
+			p = body[len(`\\.\`):]
+		default:
+			return lower
+		}
 	}
-	for strings.Contains(body, `\\`) {
-		body = strings.ReplaceAll(body, `\\`, `\`)
-	}
-	body = strings.TrimRight(body, `\`)
-	if isUNC {
-		body = `\\` + body
-	}
-	return strings.ToLower(body)
 }
 
 // EncryptBytesWithAAD encrypts plaintext bytes with a 32-byte master key and optional

@@ -11,9 +11,9 @@ SecretProtector is a password obfuscation system for Go. It ensures that sensiti
 ## Security Assessment
 - **Encryption Standards**: Implements AES-256-GCM (Galois/Counter Mode) authenticated encryption with 12-byte CSPRNG nonces (`crypto/rand`). Authenticated encryption guarantees both confidentiality and data integrity (detecting MAC tampering).
 - **Secret & Memory Management**: Sensitive key buffers and raw plaintext slices are scrubbed immediately after cryptographic operations using `ZeroBuffer`. Zero-allocation byte slice trimming (`bytes.TrimSpace`) avoids leaving lingering copies on the GC heap.
-- **Access Control & RBAC**: Key files require owner-only access control on Unix (`0400` or `0600`). On Windows, storage in insecure or shared root directories (`C:\Users\Public`, `%TEMP%`) is blocked.
+- **Access Control & RBAC**: Key files require owner-only access control on Unix (`0400` or `0600`, matching UID). On Windows, storage in insecure or shared root directories (`C:\Users\Public`, `%TEMP%`) is blocked (verified on both path and opened handle via `GetFinalPathNameByHandleW`) **and** handle-based NTFS Owner SID + strict DACL allowlist inspection rejects `NULL` DACLs, mismatched owners, and read/write/`DELETE`/ACL-change ACEs granted to any principal other than the current user, `SYSTEM`, or `Administrators`.
 - **Process Table Exposure Mitigation**: When sensitive master keys (`-key`) or plaintext secrets (`-encrypt`) are passed via CLI flags, the utility outputs a process listing exposure warning on `stderr`, advising users to adopt environment variables (`-key-env`), key files (`-key-file`), or stdin (`-`).
-- **Non-Vulnerable Dependencies**: Built using **100% Go Standard Library** components (`crypto/aes`, `crypto/cipher`, `crypto/rand`, `encoding/base64`, `encoding/hex`). It maintains **zero 3rd-party vendor dependencies**, eliminating supply-chain vulnerability surfaces. Passed 100% clean across `Grype`, `GoVulnCheck`, `Gosec`, `Semgrep`, `ast-grep`, and `TruffleHog`.
+- **Non-Vulnerable Dependencies**: Built with **Go 1.27** standard library components (`crypto/aes`, `crypto/cipher`, `crypto/rand`, `encoding/base64`, `encoding/hex`) plus a single official Go module (`golang.org/x/sys v0.51.0`, imported exclusively under `//go:build windows` for NTFS DACL/Owner SID checks; Unix builds remain 100% stdlib). Zero non-Go-team third-party dependencies.
 - **Unprivileged Execution Context**: Operates entirely within standard unprivileged user space without requiring root or Administrator privileges.
 
 > [!NOTE]
@@ -165,7 +165,13 @@ The most secure way to manage keys at rest. The file must reside in a protected 
 
 **Security Requirements:**
 - **Linux/Unix:** Regular files only (`IsRegular()`, single `os.Open` + `f.Stat()` check), owner UID matching effective UID, no special mode bits (`setuid`/`setgid`/`sticky`), and owner-only permissions (`0400` or `0600`). Maximum key file size: `4096` bytes.
-- **Windows:** Resolves symlinks/junctions (`filepath.EvalSymlinks`) before rejecting shared or volatile path segments (`Public`, `Temp`, `tmp`). Harden file ACLs with `icacls` so only the service/owner account has read access.
+- **Windows:** Resolves symlinks/junctions (`filepath.EvalSymlinks` + handle-based `GetFinalPathNameByHandleW`) before rejecting shared or volatile path segments (`Public`, `Temp`, `tmp`), **and** enforces handle-based Owner SID plus a strict NTFS DACL allowlist (only current user, `SYSTEM`, and `Administrators` may hold read, write, `DELETE`, or ACL-change rights; `NULL` DACLs are rejected). Restrict key files with:
+  ```powershell
+  icacls "C:\Users\$env:USERNAME\.config\master.key" /inheritance:r /grant:r "$($env:USERNAME):(R)"
+  icacls "C:\Users\$env:USERNAME\.config\master.key" /setowner "$env:USERNAME"
+  icacls "C:\Users\$env:USERNAME\.config\master.key"
+  ```
+  *(For Windows service accounts, grant `(R)` and ownership to that service account SID instead, and verify the output lists only the owner plus optionally `SYSTEM`/`Administrators`.)*
 
 **Windows (PowerShell):**
 ```powershell

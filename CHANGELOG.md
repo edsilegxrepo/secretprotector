@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.1.0] - 2026-12-19
+
+### Security
+- **Windows Handle-Based Path, Owner SID & Strict NTFS DACL Allowlist (`owner_windows.go`)**: Added `checkWindowsFinalPath` (`GetFinalPathNameByHandleW` closing symlink-swap TOCTOU) and `checkWindowsKeyACL` (`inspectOwnerSID` + `inspectDACL` via `windows.GetSecurityInfo`) directly on the opened OS file handle, **strictly additive** to `validateWindowsKeyPath` (`Public`/`Temp`/`tmp` blocking).
+  - Enforces file owner matches the current process token user SID, `NT AUTHORITY\SYSTEM`, or `BUILTIN\Administrators` (mirroring Unix `owner_unix.go`).
+  - Enforces a **strict NTFS DACL allowlist**: rejects `NULL` DACLs and any `ACCESS_ALLOWED_ACE` (excluding `INHERIT_ONLY_ACE`) granting read, write, `DELETE`, or ACL-modification rights to any principal other than the current user, `NT AUTHORITY\SYSTEM`, or `BUILTIN\Administrators` (empty DACLs and deny ACEs remain permitted).
+  - Caches well-known SIDs via `sync.Once` and returns `ErrInsecurePermissions` (CLI exit code `3`) with unescaped copy-pasteable `icacls` remediation hints.
+
+### Changed
+- **Go Version & Official Windows Dependency**: Upgraded `go.mod` from `go 1.25.0` to **`go 1.27`** and added `golang.org/x/sys v0.51.0` (used solely under `//go:build windows`; Unix builds remain pure stdlib).
+- **Windows Test Hardening**: Added `pkg/libsecsecrets/owner_windows_test.go` and Windows E2E subtests verifying insecure NTFS ACL rejection and additive `%TEMP%` blocking; updated `makeTempDirInWD`, `makeE2ETempDirInWD`, and `makeCLITestDirInWD` to apply protected owner-only DACLs on Windows.
+
+---
+
 ## [0.0.6] - 2026-11-12
 
 ### Added

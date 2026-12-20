@@ -31,6 +31,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edsilegxrepo/secretprotector/internal/testutil"
 	"github.com/edsilegxrepo/secretprotector/pkg/libsecsecrets"
 )
 
@@ -63,6 +64,7 @@ func makeCLITestDirInWD(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("os.MkdirTemp failed: %v", err)
 	}
+	testutil.RestrictDirOwnerOnly(t, dir)
 	t.Cleanup(func() {
 		_ = os.RemoveAll(dir)
 	})

@@ -5,7 +5,7 @@ This specification outlines a professional-grade implementation for password and
 ## 1. Core Cryptographic Library (`pkg/libsecsecrets`)
 
 > [!NOTE]
-> **Compatibility Guarantee (`v0.0.x`):** `github.com/edsilegxrepo/secretprotector/pkg/libsecsecrets` remains the active import path for full backwards compatibility with downstream Go applications. Moving `libsecsecrets/` to the repository root (`github.com/edsilegxrepo/secretprotector/libsecsecrets`) and introducing the 3-tier `ChainedProvider` below are **Proposed Future Roadmap (`v0.1.0+`)** items.
+> **Compatibility Guarantee (`v0.1.x`):** `github.com/edsilegxrepo/secretprotector/pkg/libsecsecrets` remains the active import path for full backwards compatibility with downstream Go applications. Moving `libsecsecrets/` to the repository root (`github.com/edsilegxrepo/secretprotector/libsecsecrets`) and introducing the 3-tier `ChainedProvider` below are **Proposed Future Roadmap (`v0.2.0+`)** items.
 
 The library (`github.com/edsilegxrepo/secretprotector/pkg/libsecsecrets`) is the single source of truth for cryptographic operations and AES-256-GCM symmetric obfuscation (`v1:gcm:...`).
 
@@ -112,7 +112,7 @@ sequenceDiagram
 ## 5. Proposed Future Roadmap (`v0.1.0+`): The 3-Tier Provider Architecture
 
 > [!NOTE]
-> Sections 5 and 6 describe the proposed `v0.1.0+` extensible `ChainedProvider` roadmap and are **not** yet implemented in `v0.0.6`.
+> Sections 5 and 6 describe the proposed `v0.2.0+` extensible `ChainedProvider` roadmap and are **not** yet implemented in `v0.1.0`.
 
 The `secretprotector` architecture supports two complementary operational modes:
 * **Mode A (Direct Secret Resolution):** `ChainedProvider.GetSecret(ctx, "DB_PASSWORD")` resolves raw secrets directly across Tier 1 (OS Keyring), Tier 2 (Age / PKCS#12 File Vault), or Tier 3 (Cloud KMS / Vault).

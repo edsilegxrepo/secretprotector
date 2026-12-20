@@ -6,15 +6,15 @@ This document describes the testing architecture, design principles, coverage st
 
 ## 1. Architecture, Design and Principles of the Test Suite
 
-The test suite is engineered for **high-impact instrumentation**, **race-free parallelism**, and **dependency-injected isolation**, achieving **92.3%–95.2% statement coverage** across both Linux (WSL) and Windows while maintaining fast execution cycles under `go test -race ./...`.
+The test suite is engineered for **high-impact instrumentation**, **race-free parallelism**, and **dependency-injected isolation**, achieving **90.9%–95.6% package statement coverage** (native Windows: `cmd/secretprotector` `92.3%`, `pkg/libsecsecrets` `90.9%`; Linux via WSL with `-race`: **`94.4%` total** — `cmd/secretprotector` `92.3%`, `pkg/libsecsecrets` `95.6%`) plus 5 fuzz targets while maintaining fast execution cycles.
 
 ### Key Architectural Principles
 - **Dual-Layer Testing Architecture**:
   - **Unit & In-Process Integration Tests (`pkg/libsecsecrets`, `cmd/secretprotector/main_test.go`)**: Focus on cryptographic algorithm correctness, AAD binding, buffer zeroing, key resolution, and flag parsing via injected `sysDeps` and `runCLI(ctx, args, deps)` / `runMain(ctx)`.
   - **E2E Binary Process Integration Tests (`cmd/secretprotector/e2e_integration_test.go`)**: Compiles the actual `secretprotector` binary executable using `go build` and tests complete process lifecycles via `exec.Command`, verifying `-generate`, `-generate-raw`, `-raw`, stdin streaming, environment variables, and OS process exit codes (`0`, `2`, `3`, `4`, `5`).
 - **Lock-Free Dependency Injection**: Both packages use unexported dependency structs (`sysDeps` in `pkg/libsecsecrets` and `cliDeps` in `cmd/secretprotector`) injected per call with no shared mutable globals or global mutex contention, allowing unit tests to run concurrently with `t.Parallel()` without triggering data races.
-- **Zero External Test Dependencies**: Built exclusively with the Go standard `testing` package (no 3rd-party assertion or mocking frameworks), ensuring reproducible, supply-chain secure test runs.
-- **Cross-Platform Simulation & Native Verification**: `sysDeps` models OS boundaries (`goos`, single-open `openFile`/`fileHandle`, `geteuid`, `evalSymlinks`, `tempDir`) so both Unix permission/UID rules (`0400`/`0600`, no setuid/setgid/sticky) and Windows path/junction protections can be unit-tested on any host, complemented by native OS tests on Windows and Linux (WSL) including `owner_unix_test.go` (`//go:build !windows`).
+- **Zero External Test Dependencies**: Built exclusively with the Go standard `testing` package (no 3rd-party assertion or mocking frameworks; `golang.org/x/sys/windows` is used only in `//go:build windows` ACL test helpers), ensuring reproducible, supply-chain secure test runs.
+- **Cross-Platform Simulation & Native Verification**: `sysDeps` models OS boundaries (`goos`, single-open `openFile`/`fileHandle`, `geteuid`, `evalSymlinks`, `tempDir`) so both Unix permission/UID rules (`0400`/`0600`, no setuid/setgid/sticky) and Windows path/junction protections can be unit-tested on any host, complemented by native OS tests on Windows (`owner_windows_test.go` + Windows E2E NTFS DACL/Owner SID checks) and Linux (WSL, `owner_unix_test.go`).
 
 ### 1.1 Test Suite Architecture Flowchart
 
@@ -194,11 +194,11 @@ sequenceDiagram
 
 The SecretProtector test suite enforces strict code coverage standards exceeding the **>80%** mandatory requirement (target **>90%** across all packages).
 
-### Current Up-to-Date Coverage Statistics (`v0.0.6`)
+### Current Up-to-Date Coverage Statistics (`v0.1.0`)
 
 | Package | Linux (WSL) Statement Coverage | Windows Statement Coverage | Required Threshold | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `pkg/libsecsecrets` | **94.9%** | **95.2%** | >80.0% | **PASSED** |
+| `pkg/libsecsecrets` | **95.6%** | **90.9%** | >80.0% | **PASSED** |
 | `cmd/secretprotector` | **92.3%** | **92.3%** | >80.0% | **PASSED** |
 
 ### How to Refresh Coverage Statistics
@@ -242,6 +242,25 @@ The test suite incorporates realistic data simulation to test against real OS en
 ---
 
 ## 7. How to Run the Tests
+
+### Single-Command Runner (`scripts/runtests.sh`)
+Runs cross-OS `go vet`, unit + E2E tests (with `-race` when CGO and a C compiler are available), enforces `MIN_COVERAGE` (default `80.0%`), dynamically discovers and runs all `Fuzz*` targets in `./pkg/libsecsecrets`, and cleans up temporary coverage files automatically (works in Linux, macOS, WSL, and Windows Git Bash):
+
+```bash
+# Default run (FUZZ_TIME=3s, MIN_COVERAGE=80.0)
+bash scripts/runtests.sh
+
+# Fast run skipping fuzzing, or longer fuzz + audit pass
+FUZZ_TIME=0 bash scripts/runtests.sh
+FUZZ_TIME=10s RUN_AUDIT=1 bash scripts/runtests.sh
+```
+
+| Env Var | Default | Purpose |
+| :--- | :--- | :--- |
+| `FUZZ_TIME` | `3s` | Duration per discovered `Fuzz*` target (`0` to skip) |
+| `MIN_COVERAGE` | `80.0` | Minimum total statement coverage percent (`0–100`) |
+| `RUN_AUDIT` | `0` | Set `1` to run `code_audit.sh --auto --fix` after tests pass |
+| `AUDIT_SCRIPT` | `../devops/audit/code_audit.sh` | Override path to `code_audit.sh` |
 
 ### Windows (PowerShell)
 ```powershell

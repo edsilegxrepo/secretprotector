@@ -25,6 +25,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/edsilegxrepo/secretprotector/internal/testutil"
 )
 
 // binaryPath holds the path to the compiled executable during integration testing.
@@ -72,6 +74,7 @@ func makeE2ETempDirInWD(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("Failed to create key dir: %v", err)
 	}
+	testutil.RestrictDirOwnerOnly(t, dir)
 	t.Cleanup(func() {
 		_ = os.RemoveAll(dir)
 	})
@@ -318,7 +321,65 @@ func TestE2E_ExitCodes(t *testing.T) {
 			args:         []string{"-encrypt", "test", "-key-file", "does_not_exist_98765.key"},
 			expectedCode: 5,
 		},
+		{
+			name:         "Usage Error Empty Encrypt Value",
+			args:         []string{"-key", strings.Repeat("a", 64), "-encrypt", ""},
+			expectedCode: 2,
+		},
+		{
+			name:         "Usage Error Raw Without Decrypt",
+			args:         []string{"-key", strings.Repeat("a", 64), "-encrypt", "test", "-raw"},
+			expectedCode: 2,
+		},
+		{
+			name:         "Crypto Error Unsupported Version Header",
+			args:         []string{"-key", strings.Repeat("a", 64), "-decrypt", "v2:gcm:AAAA"},
+			expectedCode: 4,
+		},
 	}
+
+	// Real crypto integrity E2E checks: encrypt once, then verify wrong key & 1-byte tampering return exit 4.
+	goodKey := strings.Repeat("a", 64)
+	wrongKey := strings.Repeat("b", 64)
+	encCmd := exec.Command(binaryPath, "-key", goodKey, "-encrypt", "IntegrityCheckPayload!")
+	encCmd.Env = envWithoutVar("SECRETPROTECTOR_MASTER_KEY")
+	var encOut bytes.Buffer
+	encCmd.Stdout = &encOut
+	if err := encCmd.Run(); err != nil {
+		t.Fatalf("failed to encrypt integrity probe payload: %v", err)
+	}
+	validCT := strings.TrimSpace(encOut.String())
+	ctBytes := []byte(validCT)
+	// Flip a Base64 character strictly inside the decoded payload (well before trailing padding bits).
+	flipIdx := len("v1:gcm:") + 20
+	if flipIdx >= len(ctBytes)-4 {
+		flipIdx = len("v1:gcm:") + 4
+	}
+	if ctBytes[flipIdx] == 'A' {
+		ctBytes[flipIdx] = 'B'
+	} else {
+		ctBytes[flipIdx] = 'A'
+	}
+	tests = append(tests,
+		struct {
+			name         string
+			args         []string
+			expectedCode int
+		}{
+			name:         "Crypto Error Wrong Master Key",
+			args:         []string{"-key", wrongKey, "-decrypt", validCT},
+			expectedCode: 4,
+		},
+		struct {
+			name         string
+			args         []string
+			expectedCode int
+		}{
+			name:         "Crypto Error Tampered GCM Tag",
+			args:         []string{"-key", goodKey, "-decrypt", string(ctBytes)},
+			expectedCode: 4,
+		},
+	)
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -341,6 +402,130 @@ func TestE2E_ExitCodes(t *testing.T) {
 				} else {
 					t.Errorf("Expected ExitError for %s, got %v", tt.name, err)
 				}
+			}
+		})
+	}
+
+	if runtime.GOOS == "windows" {
+		t.Run("Success Elevated SYSTEM and Admins ACEs", func(t *testing.T) {
+			keyDir := makeE2ETempDirInWD(t)
+			elevKey := filepath.Join(keyDir, "elevated.key")
+			if err := os.WriteFile(elevKey, []byte(strings.Repeat("a", 64)), 0o600); err != nil {
+				t.Fatalf("write elevated key: %v", err)
+			}
+			testutil.GrantSystemAndAdminsACEs(t, elevKey)
+
+			cmd := exec.Command(binaryPath, "-encrypt", "test", "-key-file", elevKey)
+			cmd.Env = envWithoutVar("SECRETPROTECTOR_MASTER_KEY")
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("expected exit 0 for owner+SYSTEM+Admins key, got err=%v stderr=%s", err, stderr.String())
+			}
+			if !strings.HasPrefix(strings.TrimSpace(stdout.String()), "v1:gcm:") {
+				t.Fatalf("expected v1:gcm: ciphertext, got %q", stdout.String())
+			}
+		})
+
+		t.Run("Security Error Insecure NTFS ACL", func(t *testing.T) {
+			keyDir := makeE2ETempDirInWD(t)
+			badACLKey := filepath.Join(keyDir, "users-readable.key")
+			if err := os.WriteFile(badACLKey, []byte(strings.Repeat("a", 64)), 0o600); err != nil {
+				t.Fatalf("write bad-acl key: %v", err)
+			}
+			testutil.GrantUsersReadACE(t, badACLKey)
+
+			cmd := exec.Command(binaryPath, "-encrypt", "test", "-key-file", badACLKey)
+			cmd.Env = envWithoutVar("SECRETPROTECTOR_MASTER_KEY")
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			exitErr, ok := err.(*exec.ExitError)
+			if !ok || exitErr.ExitCode() != 3 {
+				t.Fatalf("expected exit 3 for insecure NTFS ACL, got err=%v stderr=%s", err, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), `BUILTIN\Users`) || !strings.Contains(stderr.String(), `icacls "`+badACLKey+`"`) {
+				t.Fatalf("expected BUILTIN\\Users and unescaped icacls path %q in stderr, got %s", badACLKey, stderr.String())
+			}
+		})
+
+		t.Run("Security Error Strict DACL In Temp Still Blocked", func(t *testing.T) {
+			tempDir := t.TempDir()
+			testutil.RestrictDirOwnerOnly(t, tempDir)
+			strictInTemp := filepath.Join(tempDir, "strict.key")
+			if err := os.WriteFile(strictInTemp, []byte(strings.Repeat("a", 64)), 0o600); err != nil {
+				t.Fatalf("write strict-in-temp key: %v", err)
+			}
+
+			cmd := exec.Command(binaryPath, "-encrypt", "test", "-key-file", strictInTemp)
+			cmd.Env = envWithoutVar("SECRETPROTECTOR_MASTER_KEY")
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			exitErr, ok := err.(*exec.ExitError)
+			if !ok || exitErr.ExitCode() != 3 {
+				t.Fatalf("expected exit 3 for strict-DACL key in temp, got err=%v stderr=%s", err, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "insecure key location") {
+				t.Fatalf("expected insecure key location error in stderr, got %s", stderr.String())
+			}
+		})
+
+		t.Run("Security Error Junction Into Temp Blocked", func(t *testing.T) {
+			targetTemp := t.TempDir()
+			testutil.RestrictDirOwnerOnly(t, targetTemp)
+			realKey := filepath.Join(targetTemp, "junction-target.key")
+			if err := os.WriteFile(realKey, []byte(strings.Repeat("a", 64)), 0o600); err != nil {
+				t.Fatalf("write junction target key: %v", err)
+			}
+
+			safeParent := makeE2ETempDirInWD(t)
+			junction := filepath.Join(safeParent, "temp-junction")
+			if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, targetTemp).CombinedOutput(); err != nil {
+				t.Fatalf("mklink /J failed: %v (%s)", err, string(out))
+			}
+			t.Cleanup(func() { _ = os.Remove(junction) })
+
+			cmd := exec.Command(binaryPath, "-encrypt", "test", "-key-file", filepath.Join(junction, "junction-target.key"))
+			cmd.Env = envWithoutVar("SECRETPROTECTOR_MASTER_KEY")
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			exitErr, ok := err.(*exec.ExitError)
+			if !ok || exitErr.ExitCode() != 3 {
+				t.Fatalf("expected exit 3 for junction into temp, got err=%v stderr=%s", err, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "insecure key location") {
+				t.Fatalf("expected insecure key location error in stderr, got %s", stderr.String())
+			}
+		})
+
+		t.Run("Success icacls Hardened Key Accepted", func(t *testing.T) {
+			user := os.Getenv("USERNAME")
+			if user == "" {
+				t.Skip("USERNAME env var not set")
+			}
+			keyDir := makeE2ETempDirInWD(t)
+			icaclsKey := filepath.Join(keyDir, "icacls-hardened.key")
+			if err := os.WriteFile(icaclsKey, []byte(strings.Repeat("a", 64)), 0o600); err != nil {
+				t.Fatalf("write icacls key: %v", err)
+			}
+			grantArg := user + ":(R)"
+			if out, err := exec.Command("icacls", icaclsKey, "/inheritance:r", "/grant:r", grantArg).CombinedOutput(); err != nil {
+				t.Fatalf("icacls failed: %v (%s)", err, string(out))
+			}
+
+			cmd := exec.Command(binaryPath, "-encrypt", "test", "-key-file", icaclsKey)
+			cmd.Env = envWithoutVar("SECRETPROTECTOR_MASTER_KEY")
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("expected exit 0 for icacls-hardened key, got err=%v stderr=%s", err, stderr.String())
+			}
+			if !strings.HasPrefix(strings.TrimSpace(stdout.String()), "v1:gcm:") {
+				t.Fatalf("expected v1:gcm: ciphertext, got %q", stdout.String())
 			}
 		})
 	}

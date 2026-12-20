@@ -156,7 +156,7 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 
 	if fs.NArg() > 0 {
 		err := fmt.Errorf("unexpected positional arguments: %v", fs.Args())
-		fmt.Fprintf(deps.stderr, "Error: %v\n", err)
+		_, _ = fmt.Fprintf(deps.stderr, "Error: %v\n", err)
 		return &exitError{code: ExitUsageError, err: err}
 	}
 
@@ -183,7 +183,7 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 
 	if actionCount > 1 {
 		err := fmt.Errorf("conflicting options: -version, -generate, -generate-raw, -encrypt, and -decrypt are mutually exclusive")
-		fmt.Fprintf(deps.stderr, "Error: %v\n", err)
+		_, _ = fmt.Fprintf(deps.stderr, "Error: %v\n", err)
 		return &exitError{code: ExitUsageError, err: err}
 	}
 
@@ -194,14 +194,14 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 
 	if *rawFlag && !decryptSet {
 		err := errors.New("-raw flag is only valid with -decrypt")
-		fmt.Fprintf(deps.stderr, "Error: %v\n", err)
+		_, _ = fmt.Fprintf(deps.stderr, "Error: %v\n", err)
 		return &exitError{code: ExitUsageError, err: err}
 	}
 
 	// Execution Flow: Version Check
 	if *versionFlag {
 		if _, err := fmt.Fprintf(deps.stdout, "SecretProtector version: %s\n", version); err != nil {
-			fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
+			_, _ = fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
 			return &exitError{code: ExitIOError, err: err}
 		}
 		return nil
@@ -209,38 +209,38 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 
 	if encryptSet && *encryptFlag == "" {
 		err := errors.New("-encrypt value cannot be empty (use -encrypt - for stdin)")
-		fmt.Fprintf(deps.stderr, "Error: %v\n", err)
+		_, _ = fmt.Fprintf(deps.stderr, "Error: %v\n", err)
 		return &exitError{code: ExitUsageError, err: err}
 	}
 	if decryptSet && *decryptFlag == "" {
 		err := errors.New("-decrypt value cannot be empty (use -decrypt - for stdin)")
-		fmt.Fprintf(deps.stderr, "Error: %v\n", err)
+		_, _ = fmt.Fprintf(deps.stderr, "Error: %v\n", err)
 		return &exitError{code: ExitUsageError, err: err}
 	}
 
 	if (*encryptFlag == "-" || *decryptFlag == "-") && *keyFileFlag == "-" {
 		err := fmt.Errorf("cannot read both secret payload and key file from stdin simultaneously")
-		fmt.Fprintf(deps.stderr, "Error: %v\n", err)
+		_, _ = fmt.Fprintf(deps.stderr, "Error: %v\n", err)
 		return &exitError{code: ExitUsageError, err: err}
 	}
 
 	// Warn on command-line argument secret exposure
 	if *keyFlag != "" {
-		fmt.Fprintln(deps.stderr, "Warning: Passing sensitive master keys directly via CLI flags risks process listing exposure (ps aux). Prefer -key-env or -key-file.")
+		_, _ = fmt.Fprintln(deps.stderr, "Warning: Passing sensitive master keys directly via CLI flags risks process listing exposure (ps aux). Prefer -key-env or -key-file.")
 	}
 	if encryptSet && *encryptFlag != "-" {
-		fmt.Fprintln(deps.stderr, "Warning: Passing plaintext secrets directly via CLI flags risks process listing exposure (ps aux). Prefer stdin (-encrypt -).")
+		_, _ = fmt.Fprintln(deps.stderr, "Warning: Passing plaintext secrets directly via CLI flags risks process listing exposure (ps aux). Prefer stdin (-encrypt -).")
 	}
 
 	// Execution Flow: Key Generation (64-char hex)
 	if *generateFlag {
 		key, err := deps.generateKey()
 		if err != nil {
-			fmt.Fprintf(deps.stderr, "Error generating key: %v\n", err)
+			_, _ = fmt.Fprintf(deps.stderr, "Error generating key: %v\n", err)
 			return &exitError{code: ExitCryptoError, err: err}
 		}
 		if _, err := fmt.Fprintln(deps.stdout, key); err != nil {
-			fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
+			_, _ = fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
 			return &exitError{code: ExitIOError, err: err}
 		}
 		return nil
@@ -250,11 +250,11 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 	if *generateRawFlag {
 		key, err := deps.generateRawKey()
 		if err != nil {
-			fmt.Fprintf(deps.stderr, "Error generating raw key: %v\n", err)
+			_, _ = fmt.Fprintf(deps.stderr, "Error generating raw key: %v\n", err)
 			return &exitError{code: ExitCryptoError, err: err}
 		}
 		if _, err := fmt.Fprintln(deps.stdout, key); err != nil {
-			fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
+			_, _ = fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
 			return &exitError{code: ExitIOError, err: err}
 		}
 		return nil
@@ -273,7 +273,7 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 		if *encryptFlag == "-" {
 			inputBytes, err := readBoundedCLI(deps.stdin, maxStdinSecretBytes)
 			if err != nil {
-				fmt.Fprintf(deps.stderr, "Error reading stdin: %v\n", err)
+				_, _ = fmt.Fprintf(deps.stderr, "Error reading stdin: %v\n", err)
 				return &exitError{code: ExitIOError, err: err}
 			}
 			plainBytes = trimSingleLineEnding(inputBytes)
@@ -291,11 +291,11 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 
 		encrypted, err := deps.encryptBytes(ctx, plainBytes, key)
 		if err != nil {
-			fmt.Fprintf(deps.stderr, "Error encrypting: %v\n", err)
+			_, _ = fmt.Fprintf(deps.stderr, "Error encrypting: %v\n", err)
 			return &exitError{code: ExitCryptoError, err: err}
 		}
 		if _, err := fmt.Fprintf(deps.stdout, "%s\n", encrypted); err != nil {
-			fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
+			_, _ = fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
 			return &exitError{code: ExitIOError, err: err}
 		}
 		return nil
@@ -306,7 +306,7 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 	if *decryptFlag == "-" {
 		inputBytes, err := readBoundedCLI(deps.stdin, maxStdinSecretBytes)
 		if err != nil {
-			fmt.Fprintf(deps.stderr, "Error reading stdin: %v\n", err)
+			_, _ = fmt.Fprintf(deps.stderr, "Error reading stdin: %v\n", err)
 			return &exitError{code: ExitIOError, err: err}
 		}
 		defer libsecsecrets.ZeroBuffer(inputBytes)
@@ -323,18 +323,18 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 
 	decryptedBytes, err := deps.decryptBytes(ctx, cipherBytes, key)
 	if err != nil {
-		fmt.Fprintf(deps.stderr, "Error decrypting: %v\n", err)
+		_, _ = fmt.Fprintf(deps.stderr, "Error decrypting: %v\n", err)
 		return &exitError{code: ExitCryptoError, err: err}
 	}
 	defer libsecsecrets.ZeroBuffer(decryptedBytes)
 
 	if _, err := deps.stdout.Write(decryptedBytes); err != nil {
-		fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
+		_, _ = fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
 		return &exitError{code: ExitIOError, err: err}
 	}
 	if !*rawFlag {
 		if _, err := deps.stdout.Write([]byte("\n")); err != nil {
-			fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
+			_, _ = fmt.Fprintf(deps.stderr, "Error writing output: %v\n", err)
 			return &exitError{code: ExitIOError, err: err}
 		}
 	}
@@ -345,7 +345,7 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 func resolveCLIKey(ctx context.Context, deps cliDeps, keyFlag, keyEnv, keyFile string) ([]byte, error) {
 	key, err := deps.resolveKey(ctx, keyFlag, keyEnv, keyFile)
 	if err != nil {
-		fmt.Fprintf(deps.stderr, "Error resolving key: %v\n", err)
+		_, _ = fmt.Fprintf(deps.stderr, "Error resolving key: %v\n", err)
 		return nil, &exitError{code: classifyKeyError(err), err: err}
 	}
 	return key, nil
