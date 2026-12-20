@@ -229,6 +229,19 @@ go run ./cmd/secretprotector -key-file "/etc/secrets/master.key" -decrypt "v1:gc
 # Output: your_secret_here (exact bytes without trailing newline)
 ```
 
+### 8. Optional Context Binding (`-aad`)
+Bind ciphertext to **non-secret** contextual metadata (such as `"app:host:user"`) so copying a ciphertext to a different context fails AES-GCM authentication with exit code `4`.
+
+> **Note:** `-aad` is passed on the command line and is visible in process listings (`ps aux`). Never pass secrets in `-aad`.
+
+```bash
+# Encrypt with context binding
+echo "DatabasePass2026!" | go run ./cmd/secretprotector -key-file "/etc/secrets/master.key" -aad "winrm-cli:host01:admin" -encrypt -
+
+# Decrypt requires the exact same -aad value
+echo "v1:gcm:..." | go run ./cmd/secretprotector -key-file "/etc/secrets/master.key" -aad "winrm-cli:host01:admin" -decrypt - -raw
+```
+
 ## Library Integration
 To integrate SecretProtector into your own Go application, please refer to the [SAMPLEAPP.md](./SAMPLEAPP.md) guide. It details the "Bootstrap Sequence" required to resolve keys and decrypt secrets at runtime securely.
 

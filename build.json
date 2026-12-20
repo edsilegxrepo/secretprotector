@@ -1,6 +1,6 @@
 {
   "name": "secretprotector",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "release": "10",
   "channel": "xg",
   "entrypoint": "./cmd/secretprotector",

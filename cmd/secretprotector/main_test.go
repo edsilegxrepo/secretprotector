@@ -325,6 +325,49 @@ func TestCLIEncryptionDecryption(t *testing.T) {
 			t.Errorf("fallback file decrypt mismatch: got %q, want %q", outDecFallback.String(), plaintext)
 		}
 	})
+
+	t.Run("AADRoundTripAndMismatch", func(t *testing.T) {
+		aad := "winrm-cli:host01:admin"
+		depsEnc, outEnc, _ := newTestCLIDeps("")
+		if err := runCLI(context.Background(), []string{"-key", key, "-aad", aad, "-encrypt", plaintext}, depsEnc); err != nil {
+			t.Fatalf("encrypt with -aad failed: %v", err)
+		}
+		encrypted := strings.TrimSpace(outEnc.String())
+
+		// Matching AAD succeeds
+		depsDecOK, outDecOK, _ := newTestCLIDeps("")
+		if err := runCLI(context.Background(), []string{"-key", key, "-aad", aad, "-decrypt", encrypted, "-raw"}, depsDecOK); err != nil {
+			t.Fatalf("decrypt with matching -aad failed: %v", err)
+		}
+		if outDecOK.String() != plaintext {
+			t.Errorf("AAD decrypt mismatch: got %q, want %q", outDecOK.String(), plaintext)
+		}
+
+		// Missing AAD fails with ExitCryptoError
+		depsDecMissing, _, _ := newTestCLIDeps("")
+		if err := runCLI(context.Background(), []string{"-key", key, "-decrypt", encrypted}, depsDecMissing); exitCode(err) != ExitCryptoError {
+			t.Errorf("expected ExitCryptoError (%d) for missing -aad, got %d (err=%v)", ExitCryptoError, exitCode(err), err)
+		}
+
+		// Wrong AAD fails with ExitCryptoError
+		depsDecWrong, _, _ := newTestCLIDeps("")
+		if err := runCLI(context.Background(), []string{"-key", key, "-aad", "winrm-cli:host02:admin", "-decrypt", encrypted}, depsDecWrong); exitCode(err) != ExitCryptoError {
+			t.Errorf("expected ExitCryptoError (%d) for wrong -aad, got %d (err=%v)", ExitCryptoError, exitCode(err), err)
+		}
+
+		// Explicit empty -aad "" behaves identically to omitting -aad (nil AAD)
+		depsEncEmpty, outEncEmpty, _ := newTestCLIDeps("")
+		if err := runCLI(context.Background(), []string{"-key", key, "-aad", "", "-encrypt", plaintext}, depsEncEmpty); err != nil {
+			t.Fatalf("encrypt with empty -aad failed: %v", err)
+		}
+		depsDecEmpty, outDecEmpty, _ := newTestCLIDeps("")
+		if err := runCLI(context.Background(), []string{"-key", key, "-decrypt", strings.TrimSpace(outEncEmpty.String()), "-raw"}, depsDecEmpty); err != nil {
+			t.Fatalf("decrypt of empty-AAD ciphertext without -aad failed: %v", err)
+		}
+		if outDecEmpty.String() != plaintext {
+			t.Errorf("empty-AAD decrypt mismatch: got %q, want %q", outDecEmpty.String(), plaintext)
+		}
+	})
 }
 
 // TestCLIStdinStream verifies stdin streaming preserves interior newlines while trimming a single trailing line ending.
@@ -392,6 +435,16 @@ func TestCLIErrorPaths(t *testing.T) {
 			expectedCode: ExitUsageError,
 		},
 		{
+			name:         "AAD flag with generate",
+			args:         []string{"-generate", "-aad", "ctx"},
+			expectedCode: ExitUsageError,
+		},
+		{
+			name:         "AAD flag with version",
+			args:         []string{"-version", "-aad", "ctx"},
+			expectedCode: ExitUsageError,
+		},
+		{
 			name:         "Empty encrypt value",
 			args:         []string{"-key", strings.Repeat("a", 64), "-encrypt", ""},
 			expectedCode: ExitUsageError,
@@ -425,7 +478,7 @@ func TestCLIErrorPaths(t *testing.T) {
 			name: "Encryption failure",
 			args: []string{"-key", strings.Repeat("a", 64), "-encrypt", "secret"},
 			setupDeps: func(d cliDeps) cliDeps {
-				d.encryptBytes = func(context.Context, []byte, []byte) ([]byte, error) {
+				d.encryptBytesWithAAD = func(context.Context, []byte, []byte, []byte) ([]byte, error) {
 					return nil, errors.New("nonce failure")
 				}
 				return d

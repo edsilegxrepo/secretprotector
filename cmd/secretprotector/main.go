@@ -8,8 +8,8 @@
 //
 // Functionality:
 // - Generate new 32-byte master keys (64-char hex via -generate, 32-char Base64URL via -generate-raw).
-// - Encrypt plaintext payloads using AES-256-GCM (v1:gcm:...).
-// - Decrypt prefixed or legacy Base64-encoded ciphertexts back to plaintext (with optional -raw output).
+// - Encrypt plaintext payloads using AES-256-GCM (v1:gcm:...) with optional AAD (-aad).
+// - Decrypt prefixed or legacy Base64-encoded ciphertexts back to plaintext (with optional -aad and -raw output).
 // - Support multiple key sources (Flag, Environment, File/Stdin) with strict security boundaries.
 //
 // Data Flow:
@@ -86,27 +86,27 @@ var version = "dev"
 
 // cliDeps holds injected stdio streams and library operations so tests run runCLI without mutating globals.
 type cliDeps struct {
-	stdin          io.Reader
-	stdout         io.Writer
-	stderr         io.Writer
-	generateKey    func() (string, error)
-	generateRawKey func() (string, error)
-	resolveKey     func(context.Context, string, string, string) ([]byte, error)
-	encryptBytes   func(context.Context, []byte, []byte) ([]byte, error)
-	decryptBytes   func(context.Context, []byte, []byte) ([]byte, error)
+	stdin               io.Reader
+	stdout              io.Writer
+	stderr              io.Writer
+	generateKey         func() (string, error)
+	generateRawKey      func() (string, error)
+	resolveKey          func(context.Context, string, string, string) ([]byte, error)
+	encryptBytesWithAAD func(context.Context, []byte, []byte, []byte) ([]byte, error)
+	decryptBytesWithAAD func(context.Context, []byte, []byte, []byte) ([]byte, error)
 }
 
 // defaultCLIDeps wires standard process stdio streams and libsecsecrets implementations.
 func defaultCLIDeps() cliDeps {
 	return cliDeps{
-		stdin:          os.Stdin,
-		stdout:         os.Stdout,
-		stderr:         os.Stderr,
-		generateKey:    libsecsecrets.GenerateKey,
-		generateRawKey: libsecsecrets.GenerateRawKey,
-		resolveKey:     libsecsecrets.ResolveKey,
-		encryptBytes:   libsecsecrets.EncryptBytes,
-		decryptBytes:   libsecsecrets.DecryptBytes,
+		stdin:               os.Stdin,
+		stdout:              os.Stdout,
+		stderr:              os.Stderr,
+		generateKey:         libsecsecrets.GenerateKey,
+		generateRawKey:      libsecsecrets.GenerateRawKey,
+		resolveKey:          libsecsecrets.ResolveKey,
+		encryptBytesWithAAD: libsecsecrets.EncryptBytesWithAAD,
+		decryptBytesWithAAD: libsecsecrets.DecryptBytesWithAAD,
 	}
 }
 
@@ -136,6 +136,7 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 	encryptFlag := fs.String("encrypt", "", "Plaintext string to obfuscate (or '-' for stdin)")
 	decryptFlag := fs.String("decrypt", "", "Ciphertext to decrypt (or '-' for stdin)")
 	rawFlag := fs.Bool("raw", false, "Omit trailing newline when printing decrypted output")
+	aadFlag := fs.String("aad", "", "Optional non-secret Additional Authenticated Data bound to ciphertext (visible in process listings)")
 
 	// Key Source Configuration Flags
 	keyFlag := fs.String("key", "", "Provide the Master Key directly (64-char hex or 32-byte raw)")
@@ -196,6 +197,16 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 		err := errors.New("-raw flag is only valid with -decrypt")
 		_, _ = fmt.Fprintf(deps.stderr, "Error: %v\n", err)
 		return &exitError{code: ExitUsageError, err: err}
+	}
+	if visited["aad"] && !encryptSet && !decryptSet {
+		err := errors.New("-aad flag is only valid with -encrypt or -decrypt")
+		_, _ = fmt.Fprintf(deps.stderr, "Error: %v\n", err)
+		return &exitError{code: ExitUsageError, err: err}
+	}
+
+	var aadBytes []byte
+	if *aadFlag != "" {
+		aadBytes = []byte(*aadFlag)
 	}
 
 	// Execution Flow: Version Check
@@ -289,7 +300,7 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 		}
 		defer libsecsecrets.ZeroBuffer(key)
 
-		encrypted, err := deps.encryptBytes(ctx, plainBytes, key)
+		encrypted, err := deps.encryptBytesWithAAD(ctx, plainBytes, key, aadBytes)
 		if err != nil {
 			_, _ = fmt.Fprintf(deps.stderr, "Error encrypting: %v\n", err)
 			return &exitError{code: ExitCryptoError, err: err}
@@ -321,7 +332,7 @@ func runCLI(ctx context.Context, args []string, deps cliDeps) error {
 	}
 	defer libsecsecrets.ZeroBuffer(key)
 
-	decryptedBytes, err := deps.decryptBytes(ctx, cipherBytes, key)
+	decryptedBytes, err := deps.decryptBytesWithAAD(ctx, cipherBytes, key, aadBytes)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.stderr, "Error decrypting: %v\n", err)
 		return &exitError{code: ExitCryptoError, err: err}

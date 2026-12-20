@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.1.1] - 2026-12-19
+
+### Added
+- **CLI `-aad` Flag (`cmd/secretprotector`)**: Exposed optional Additional Authenticated Data (`-aad`) for `-encrypt` and `-decrypt`, delegating directly to `libsecsecrets.EncryptBytesWithAAD` and `libsecsecrets.DecryptBytesWithAAD`.
+  - Rejects `-aad` when passed without `-encrypt` or `-decrypt` (`ExitUsageError`, exit `2`).
+  - Treats explicit empty `-aad ""` identically to omitting `-aad` (`nil` AAD).
+  - Documents that `-aad` is authenticated **non-secret** context metadata (CLI flags are visible in process listings).
+  - Added unit and E2E round-trip, missing/wrong AAD (`ExitCryptoError`, exit `4`), and usage-error tests.
+
+---
+
 ## [0.1.0] - 2026-12-19
 
 ### Security

@@ -263,6 +263,56 @@ func TestE2E_StdinPipeline(t *testing.T) {
 	})
 }
 
+// TestE2E_AADBinding verifies -aad binds ciphertext context end-to-end across compiled CLI invocations.
+func TestE2E_AADBinding(t *testing.T) {
+	key := strings.Repeat("c", 64)
+	aad := "winrm-cli:host01:admin"
+	secret := "AADBoundSecret2026!"
+
+	cmdEnc := exec.Command(binaryPath, "-key", key, "-aad", aad, "-encrypt", "-")
+	cmdEnc.Env = envWithoutVar("SECRETPROTECTOR_MASTER_KEY")
+	cmdEnc.Stdin = strings.NewReader(secret + "\n")
+	var outEnc, errEnc bytes.Buffer
+	cmdEnc.Stdout = &outEnc
+	cmdEnc.Stderr = &errEnc
+	if err := cmdEnc.Run(); err != nil {
+		t.Fatalf("E2E -aad encrypt failed: %v (stderr=%s)", err, errEnc.String())
+	}
+	ct := strings.TrimSpace(outEnc.String())
+
+	// Matching AAD succeeds
+	cmdDecOK := exec.Command(binaryPath, "-key", key, "-aad", aad, "-decrypt", ct, "-raw")
+	cmdDecOK.Env = envWithoutVar("SECRETPROTECTOR_MASTER_KEY")
+	var outDecOK, errDecOK bytes.Buffer
+	cmdDecOK.Stdout = &outDecOK
+	cmdDecOK.Stderr = &errDecOK
+	if err := cmdDecOK.Run(); err != nil {
+		t.Fatalf("E2E -aad matching decrypt failed: %v (stderr=%s)", err, errDecOK.String())
+	}
+	if outDecOK.String() != secret {
+		t.Errorf("E2E -aad decrypt mismatch: got %q, want %q", outDecOK.String(), secret)
+	}
+
+	// Wrong and missing AAD must fail with exit 4 (ExitCryptoError)
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "MissingAAD", args: []string{"-key", key, "-decrypt", ct}},
+		{name: "WrongAAD", args: []string{"-key", key, "-aad", "winrm-cli:host02:admin", "-decrypt", ct}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(binaryPath, tc.args...)
+			cmd.Env = envWithoutVar("SECRETPROTECTOR_MASTER_KEY")
+			err := cmd.Run()
+			exitErr, ok := err.(*exec.ExitError)
+			if !ok || exitErr.ExitCode() != 4 {
+				t.Fatalf("expected exit 4 for %s, got err=%v", tc.name, err)
+			}
+		})
+	}
+}
+
 // TestE2E_ExitCodes verifies that process exit codes match specifications (0, 2, 3, 4, 5).
 func TestE2E_ExitCodes(t *testing.T) {
 	// Real key file engineered to trip OS security enforcement:
@@ -329,6 +379,11 @@ func TestE2E_ExitCodes(t *testing.T) {
 		{
 			name:         "Usage Error Raw Without Decrypt",
 			args:         []string{"-key", strings.Repeat("a", 64), "-encrypt", "test", "-raw"},
+			expectedCode: 2,
+		},
+		{
+			name:         "Usage Error AAD With Generate",
+			args:         []string{"-generate", "-aad", "ctx"},
 			expectedCode: 2,
 		},
 		{
